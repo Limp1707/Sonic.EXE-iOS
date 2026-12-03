@@ -1,0 +1,72 @@
+name: Build Butterscotch iOS IPA
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Check out Butterscotch-iOS
+        uses: actions/checkout@v7
+
+      # The fork records these as gitlinks but does not include a .gitmodules file.
+      - name: Check out SDL2
+        uses: actions/checkout@v7
+        with:
+          repository: libsdl-org/SDL
+          ref: 5882a4f13d3bf374d2345280c679173f4ff324da
+          path: vendor/SDL2
+
+      - name: Check out miniz
+        uses: actions/checkout@v7
+        with:
+          repository: richgel999/miniz
+          ref: 77d0dce8627735138c51770d1799a1ef48f2117d
+          path: vendor/miniz
+
+      - name: Configure iOS device build
+        run: >-
+          cmake -S . -B build-ios -G Xcode
+          -DBACKEND=sdl2
+          -DCMAKE_BUILD_TYPE=Release
+          -DCMAKE_SYSTEM_NAME=iOS
+          -DCMAKE_OSX_SYSROOT=iphoneos
+          -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_OSX_DEPLOYMENT_TARGET=17.0
+          -DENABLE_LEGACY_GL=OFF
+          -DENABLE_MODERN_GL=ON
+          -DENABLE_METAL=ON
+          -DAUDIO_BACKEND=miniaudio
+
+      - name: Build unsigned app
+        run: >-
+          cmake --build build-ios --config Release --target butterscotch --
+          -sdk iphoneos CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO
+
+      - name: Package IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build-ios -type d -name '*.app' -print -quit)"
+          if [[ -z "$APP_PATH" ]]; then
+            echo "No .app bundle was produced by the Xcode build." >&2
+            exit 1
+          fi
+          mkdir -p package/Payload
+          ditto "$APP_PATH" "package/Payload/$(basename "$APP_PATH")"
+          cd package
+          ditto -c -k --sequesterRsrc --keepParent Payload ../Butterscotch-iOS.ipa
+
+      - name: Upload IPA artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: Butterscotch-iOS-IPA
+          path: Butterscotch-iOS.ipa
+          if-no-files-found: error
+          retention-days: 7
